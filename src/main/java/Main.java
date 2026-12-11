@@ -1,8 +1,6 @@
 import fetcher.Fetcher;
-import fetcher.Result;
 import links.LinkTask;
 
-import java.io.IOException;
 import java.net.URI;
 import java.net.http.*;
 import java.time.Duration;
