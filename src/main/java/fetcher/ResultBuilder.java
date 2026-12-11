@@ -14,9 +14,8 @@ public class ResultBuilder {
         return this;
     }
 
-    public ResultBuilder requestedUrl(String requestedUrl) {
-        if (requestedUrl == null) throw new IllegalArgumentException("Invalid requested URL");
-        this.requestedUrl = URI.create(requestedUrl);
+    public ResultBuilder requestedUrl(URI requestedUrl) {
+        this.requestedUrl = requestedUrl;
         return this;
     }
 
