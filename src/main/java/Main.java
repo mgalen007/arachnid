@@ -11,46 +11,49 @@ public class Main {
             .build();
 
     public static Result fetchPage(String url) {
-        Result errorResult = new Result(500, URI.create(url), null);
-
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(10))
                 .header("User-Agent", "Arachnid/0.1 (+mailto:hyllusx@gmail.com)")
                 .GET()
                 .build();
 
+        Result.Builder rb = new Result.Builder();
+
         try {
-
             HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-            return new Result(response.statusCode(), response.uri(), response.body());
 
-        } catch (InterruptedException e) {
+            rb.statusCode(response.statusCode())
+              .body(response.body())
+              .requestedUrl(url);
 
+            String location = response.headers().firstValue("Location").orElse(null);
+            if (location != null) rb.location(location);
+
+            return rb.build();
+
+        } catch(InterruptedException e) {
             Thread.currentThread().interrupt();
+            return rb.statusCode(0).requestedUrl(url).errorMessage("Interrupted").build();
 
-            return errorResult;
+        } catch(HttpConnectTimeoutException e) {
+            System.out.println("Connection timed out");
+            return rb.statusCode(0).requestedUrl(url).errorMessage("Connection Timeout").build();
 
-        } catch (IOException e) {
+        } catch(HttpTimeoutException e) {
+            System.out.println("Response timed out");
+            return rb.statusCode(0).requestedUrl(url).errorMessage("Response Timeout").build();
 
-            if (e instanceof HttpConnectTimeoutException) {
-                System.out.println("Connection timeout");
+        } catch(IOException e) {
+            System.out.println("Request failed");
+            return rb.statusCode(0).requestedUrl(url).errorMessage("Request Failed").build();
 
-                return errorResult;
-            } else if (e instanceof HttpTimeoutException) {
-                System.out.println("Response timeout");
-
-                return errorResult;
-            } else {
-                System.out.printf("Request failed: " + e.getMessage());
-
-                return errorResult;
-            }
-
+        } catch(IllegalArgumentException e) {
+            return rb.statusCode(400).requestedUrl(url).errorMessage(e.getMessage()).build();
         }
     }
 
     public static void main(String[] args) {
-        Result result = fetchPage("https://jsonplaceholder.typicode.com");
+        Result result = fetchPage("https://jsonplaceholder.typicode.com/doesnotexist");
         System.out.println(result.toString());
     }
 }
