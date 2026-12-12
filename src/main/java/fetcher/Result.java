@@ -9,8 +9,9 @@ public class Result {
     private final URI location;
     private final String errorMessage;
 
+    @Override
     public String toString() {
-        return "fetcher.Result(\n" +
+        return "Result(\n" +
                 "\tStatus code: " + statusCode + "," +
                 "\n\tRequested URL: " + requestedUrl + "," +
                 "\n\tLocation: " + location + "," +

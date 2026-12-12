@@ -7,8 +7,9 @@ import java.net.URI;
 import java.net.http.*;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.function.Supplier;
 
-public class Fetcher {
+public class Fetcher implements Supplier<Result> {
     private LinkTask linkTask;
     private final HttpClient client;
 
@@ -68,5 +69,10 @@ public class Fetcher {
 
     public void setLinkTask(LinkTask linkTask) {
         this.linkTask = linkTask;
+    }
+
+    @Override
+    public Result get() {
+        return fetchPage();
     }
 }
