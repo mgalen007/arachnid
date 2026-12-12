@@ -1,10 +1,16 @@
 import fetcher.Fetcher;
+import fetcher.Result;
 import links.LinkTask;
 
 import java.net.URI;
 import java.net.http.*;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Supplier;
 
 public class Main {
     private static final HttpClient client = HttpClient.newBuilder()
@@ -16,7 +22,7 @@ public class Main {
     public static void main(String[] args) {
         System.out.println("--- Arachnid Web Crawler ---");
 
-        Fetcher f = new Fetcher(client);
+        ExecutorService threadPool = Executors.newVirtualThreadPerTaskExecutor();
 
         String baseUrl = "https://jsonplaceholder.typicode.com";
         List<LinkTask> tasks = List.of(
@@ -26,10 +32,22 @@ public class Main {
           new LinkTask(URI.create(baseUrl + "/comments"))
         );
 
-        for (LinkTask task : tasks) {
-            System.out.println("------------");
-            f.setLinkTask(task);
-            System.out.println(f.fetchPage().toString());
+        List<CompletableFuture<Result>> futures = new ArrayList<>();
+
+        try {
+            for (LinkTask task : tasks) {
+                CompletableFuture<Result> future = CompletableFuture.supplyAsync(
+                        new Fetcher(task, client),
+                        threadPool
+                );
+                futures.add(future);
+            }
+
+            for (CompletableFuture<Result> future : futures) {
+                System.out.println(future.join().toString());
+            }
+        } finally {
+            threadPool.shutdown();
         }
     }
 }
