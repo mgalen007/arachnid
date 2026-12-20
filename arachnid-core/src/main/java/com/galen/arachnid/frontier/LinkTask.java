@@ -1,4 +1,4 @@
-package links;
+package com.galen.arachnid.frontier;
 
 import java.net.URI;
 import java.util.UUID;

@@ -1,0 +1,95 @@
+package com.galen.arachnid.fetch;
+
+import com.galen.arachnid.fetch.FetchFailure.Kind;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+/** Fetches single pages. Immutable, so one instance can be shared between threads. */
+public final class Fetcher {
+    private final HttpClient client;
+    private final Duration timeout;
+    private final String userAgent;
+
+    /** @param timeout the longest one fetch may take, including reading the body */
+    public Fetcher(HttpClient client, Duration timeout, String userAgent) {
+        this.client = client;
+        this.timeout = timeout;
+        this.userAgent = userAgent;
+    }
+
+    /** Never throws for a bad URL or a failed request; those come back as a {@link FetchFailure}. */
+    public FetchResult fetch(URI url) {
+        String scheme = url.getScheme();
+        if (scheme == null) {
+            return new FetchFailure(url, Kind.INVALID_URL, "URL has no scheme");
+        }
+        if (!scheme.equalsIgnoreCase("http") && !scheme.equalsIgnoreCase("https")) {
+            return new FetchFailure(url, Kind.UNSUPPORTED_SCHEME, "Unsupported scheme: " + scheme);
+        }
+
+        HttpRequest request;
+        try {
+            request = HttpRequest.newBuilder(url)
+                    .header("User-Agent", userAgent)
+                    .GET()
+                    .build();
+        } catch (IllegalArgumentException e) {
+            return new FetchFailure(url, Kind.INVALID_URL, e.getMessage());
+        }
+
+        // HttpRequest.timeout() stops counting once the headers arrive, so the deadline is applied here.
+        CompletableFuture<HttpResponse<String>> pending =
+                client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        try {
+            HttpResponse<String> response = pending.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+
+            URI location = response.headers()
+                    .firstValue("Location")
+                    .map(value -> resolve(url, value))
+                    .orElse(null);
+
+            return new FetchSuccess(url, response.statusCode(), response.body(), location);
+
+        } catch (InterruptedException e) {
+            pending.cancel(true);
+            Thread.currentThread().interrupt();
+            return new FetchFailure(url, Kind.INTERRUPTED, "Interrupted");
+        } catch (TimeoutException e) {
+            pending.cancel(true);
+            return new FetchFailure(url, Kind.RESPONSE_TIMEOUT, "Response timed out");
+        } catch (ExecutionException e) {
+            return failure(url, e.getCause());
+        }
+    }
+
+    private static FetchFailure failure(URI url, Throwable cause) {
+        return switch (cause) {
+            case HttpConnectTimeoutException e ->
+                    new FetchFailure(url, Kind.CONNECT_TIMEOUT, "Connection timed out");
+            case HttpTimeoutException e ->
+                    new FetchFailure(url, Kind.RESPONSE_TIMEOUT, "Response timed out");
+            case IOException e -> new FetchFailure(url, Kind.IO, "Request failed: " + e);
+            case Error e -> throw e;
+            default -> new FetchFailure(url, Kind.IO, "Request failed: " + cause);
+        };
+    }
+
+    private static URI resolve(URI base, String location) {
+        try {
+            return base.resolve(location);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+}
