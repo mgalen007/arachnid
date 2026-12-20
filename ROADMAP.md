@@ -16,7 +16,7 @@ line per page (URL, status, title, links).
 | 3 | Crawl loop with per-host scheduling, redirects and retries (`429`, `Retry-After`) |
 | 4 | robots.txt, sitemaps, per-host delay, body size and content-type limits |
 | 5 | Benchmark (pages per second, peak memory), profile and tune |
-| 6 | `crawl`, `resume`, `status` and `export` commands, runnable jar, Maven wrapper, README, license, CI, `v0.1.0` tag |
+| 6 | `crawl`, `resume`, `status` and `export` commands, runnable jar, README, `v0.1.0` tag |
 
 **Release test:** kill a crawl of a 10,000-page local site halfway, resume it,
 and get every page exactly once in the export.
@@ -42,8 +42,10 @@ Not planned for now: JavaScript rendering and distributed crawling.
 
 ## Repository readiness
 
-To follow as its own pull request, before Phase 1:
+Done: Apache 2.0 license, Maven wrapper, and a GitHub Actions workflow that runs
+`./mvnw verify` (tests, format check, compiler warnings as errors).
 
-- A GitHub Actions workflow that runs `mvn verify` and linting on every pull request.
-- Protect `main`: require a pull request and passing checks.
-- Contributor basics: README, license and contributing guide.
+Still to do:
+
+- Protect `main`: require a pull request and a passing `build` check.
+- README and contributing guide.

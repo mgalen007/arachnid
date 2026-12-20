@@ -7,5 +7,4 @@ import java.net.URI;
  *
  * @param location the absolute redirect target, or null if there is no usable one
  */
-public record FetchSuccess(URI requestedUrl, int statusCode, String body, URI location) implements FetchResult {
-}
+public record FetchSuccess(URI requestedUrl, int statusCode, String body, URI location) implements FetchResult {}
