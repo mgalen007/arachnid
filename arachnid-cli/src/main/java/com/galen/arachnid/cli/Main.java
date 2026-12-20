@@ -3,7 +3,6 @@ package com.galen.arachnid.cli;
 import com.galen.arachnid.fetch.FetchResult;
 import com.galen.arachnid.fetch.Fetcher;
 import com.galen.arachnid.frontier.LinkTask;
-
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
@@ -29,8 +28,7 @@ public class Main {
                 new LinkTask(URI.create(baseUrl + "/")),
                 new LinkTask(URI.create(baseUrl + "/albums")),
                 new LinkTask(URI.create(baseUrl + "/posts")),
-                new LinkTask(URI.create(baseUrl + "/comments"))
-        );
+                new LinkTask(URI.create(baseUrl + "/comments")));
 
         try (ExecutorService threadPool = Executors.newVirtualThreadPerTaskExecutor()) {
             List<CompletableFuture<FetchResult>> futures = tasks.stream()

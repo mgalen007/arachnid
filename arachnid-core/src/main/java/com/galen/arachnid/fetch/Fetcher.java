@@ -1,7 +1,6 @@
 package com.galen.arachnid.fetch;
 
 import com.galen.arachnid.fetch.FetchFailure.Kind;
-
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -75,10 +74,8 @@ public final class Fetcher {
 
     private static FetchFailure failure(URI url, Throwable cause) {
         return switch (cause) {
-            case HttpConnectTimeoutException e ->
-                    new FetchFailure(url, Kind.CONNECT_TIMEOUT, "Connection timed out");
-            case HttpTimeoutException e ->
-                    new FetchFailure(url, Kind.RESPONSE_TIMEOUT, "Response timed out");
+            case HttpConnectTimeoutException e -> new FetchFailure(url, Kind.CONNECT_TIMEOUT, "Connection timed out");
+            case HttpTimeoutException e -> new FetchFailure(url, Kind.RESPONSE_TIMEOUT, "Response timed out");
             case IOException e -> new FetchFailure(url, Kind.IO, "Request failed: " + e);
             case Error e -> throw e;
             default -> new FetchFailure(url, Kind.IO, "Request failed: " + cause);
