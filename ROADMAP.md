@@ -11,7 +11,7 @@ line per page (URL, status, title, links).
 | Phase | Work |
 |---|---|
 | 0 | Fix the fetcher, add tests, split into `core` and `cli` modules |
-| 1 | SQLite frontier with URL normalization, depth and page limits, and resume |
+| 1 | SQLite frontier with URL normalization, depth and page limits, and resume (done) |
 | 2 | Link, title and metadata extraction (jsoup), same-domain filtering |
 | 3 | Crawl loop with per-host scheduling, redirects and retries (`429`, `Retry-After`) |
 | 4 | robots.txt, sitemaps, per-host delay, body size and content-type limits |
@@ -26,7 +26,9 @@ and get every page exactly once in the export.
 - The queue and visited set live on disk, in SQLite, behind a `Frontier` interface.
 - Each URL is `pending`, `in_progress`, `done` or `failed`. On restart,
   `in_progress` goes back to `pending`.
-- One writer thread commits in batches.
+- One connection is shared behind a lock, and links are written in batches. A
+  dedicated writer thread waits until the Phase 5 benchmark shows a need.
+- A lock file stops two processes from running the same crawl.
 - A crash may refetch a few pages. Results are keyed by URL, so the export has
   no duplicates.
 

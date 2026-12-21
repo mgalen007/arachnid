@@ -2,7 +2,6 @@ package com.galen.arachnid.cli;
 
 import com.galen.arachnid.fetch.FetchResult;
 import com.galen.arachnid.fetch.Fetcher;
-import com.galen.arachnid.frontier.LinkTask;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
@@ -24,15 +23,15 @@ public class Main {
         Fetcher fetcher = new Fetcher(client, Duration.ofSeconds(10), userAgent());
 
         String baseUrl = "https://jsonplaceholder.typicode.com";
-        List<LinkTask> tasks = List.of(
-                new LinkTask(URI.create(baseUrl + "/")),
-                new LinkTask(URI.create(baseUrl + "/albums")),
-                new LinkTask(URI.create(baseUrl + "/posts")),
-                new LinkTask(URI.create(baseUrl + "/comments")));
+        List<URI> urls = List.of(
+                URI.create(baseUrl + "/"),
+                URI.create(baseUrl + "/albums"),
+                URI.create(baseUrl + "/posts"),
+                URI.create(baseUrl + "/comments"));
 
         try (ExecutorService threadPool = Executors.newVirtualThreadPerTaskExecutor()) {
-            List<CompletableFuture<FetchResult>> futures = tasks.stream()
-                    .map(task -> CompletableFuture.supplyAsync(() -> fetcher.fetch(task.getUrl()), threadPool))
+            List<CompletableFuture<FetchResult>> futures = urls.stream()
+                    .map(url -> CompletableFuture.supplyAsync(() -> fetcher.fetch(url), threadPool))
                     .toList();
 
             futures.forEach(future -> System.out.println(future.join()));
