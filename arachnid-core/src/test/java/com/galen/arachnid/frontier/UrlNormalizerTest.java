@@ -29,6 +29,9 @@ class UrlNormalizerTest {
         "http://example.com/a?b=2&a=1, http://example.com/a?b=2&a=1",
         "http://example.com/café, http://example.com/caf%C3%A9",
         "http://[::1]:8080/a, http://[::1]:8080/a",
+        "http://bücher.de/, http://xn--bcher-kva.de/",
+        "HTTPS://user@BÜCHER.de:8443/a, https://xn--bcher-kva.de:8443/a",
+        "http://bücher.de:80, http://xn--bcher-kva.de/",
     })
     void normalizes(String input, String expected) {
         assertEquals(
@@ -48,7 +51,7 @@ class UrlNormalizerTest {
                 "/relative",
                 "http:nohost",
                 "http://my_host.com/",
-                "http://bücher.de/"
+                "http://my_hôst.com/"
             })
     void rejectsUncrawlableUrls(String input) {
         assertTrue(UrlNormalizer.normalize(URI.create(input)).isEmpty());

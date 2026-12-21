@@ -12,7 +12,7 @@ line per page (URL, status, title, links).
 |---|---|
 | 0 | Fix the fetcher, add tests, split into `core` and `cli` modules |
 | 1 | SQLite frontier with URL normalization, depth and page limits, and resume (done) |
-| 2 | Link, title and metadata extraction (jsoup), same-domain filtering |
+| 2 | Link, title and metadata extraction (jsoup), same-host filtering (done) |
 | 3 | Crawl loop with per-host scheduling, redirects and retries (`429`, `Retry-After`) |
 | 4 | robots.txt, sitemaps, per-host delay, body size and content-type limits |
 | 5 | Benchmark (pages per second, peak memory), profile and tune |
@@ -31,6 +31,15 @@ and get every page exactly once in the export.
 - A lock file stops two processes from running the same crawl.
 - A crash may refetch a few pages. Results are keyed by URL, so the export has
   no duplicates.
+
+### Notes for later phases
+
+- Phase 3: `FetchSuccess` needs the content type, so only HTML is parsed. After a
+  redirect, parse against the redirect target.
+- Phase 4: fetched bodies ignore a charset declared only in `<meta charset>`. Read
+  bytes and let jsoup detect the charset when size limits are added.
+- Crawling subdomains is not supported. Adding the option needs a new column in
+  the `crawl` table and a schema version bump.
 
 ## Later releases
 

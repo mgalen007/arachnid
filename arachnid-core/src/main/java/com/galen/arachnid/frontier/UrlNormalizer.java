@@ -1,5 +1,6 @@
 package com.galen.arachnid.frontier;
 
+import java.net.IDN;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayDeque;
@@ -16,12 +17,13 @@ import java.util.regex.Pattern;
  */
 public final class UrlNormalizer {
     private static final Pattern ESCAPE = Pattern.compile("%([0-9A-Fa-f]{2})");
+    private static final Pattern HOST_AND_PORT = Pattern.compile("([^:\\[\\]]+)(?::([0-9]*))?");
 
     private UrlNormalizer() {}
 
     /** Returns the normalized URL, or empty if it is not an HTTP or HTTPS URL with a valid host. */
     public static Optional<URI> normalize(URI url) {
-        if (url.getScheme() == null || url.getHost() == null) {
+        if (url.getScheme() == null || url.getRawAuthority() == null) {
             return Optional.empty();
         }
         String scheme = url.getScheme().toLowerCase(Locale.ROOT);
@@ -30,12 +32,30 @@ public final class UrlNormalizer {
         }
 
         // User info is dropped, so credentials in links are neither sent nor stored.
-        StringBuilder result =
-                new StringBuilder(scheme).append("://").append(url.getHost().toLowerCase(Locale.ROOT));
+        String host = url.getHost();
+        int port = url.getPort();
+        if (host == null) {
+            // java.net.URI does not parse non-ASCII host names, so split the authority here.
+            String authority = url.getRawAuthority();
+            authority = authority.substring(authority.lastIndexOf('@') + 1);
+            Matcher parts = HOST_AND_PORT.matcher(authority);
+            if (!parts.matches()) {
+                return Optional.empty();
+            }
+            try {
+                host = IDN.toASCII(parts.group(1));
+                String digits = parts.group(2);
+                port = digits == null || digits.isEmpty() ? -1 : Integer.parseInt(digits);
+            } catch (IllegalArgumentException e) {
+                return Optional.empty();
+            }
+        }
+
+        StringBuilder result = new StringBuilder(scheme).append("://").append(host.toLowerCase(Locale.ROOT));
 
         int defaultPort = scheme.equals("http") ? 80 : 443;
-        if (url.getPort() != -1 && url.getPort() != defaultPort) {
-            result.append(':').append(url.getPort());
+        if (port != -1 && port != defaultPort) {
+            result.append(':').append(port);
         }
 
         result.append(removeDotSegments(normalizeEscapes(url.getRawPath())));
@@ -44,7 +64,9 @@ public final class UrlNormalizer {
         }
 
         try {
-            return Optional.of(URI.create(new URI(result.toString()).toASCIIString()));
+            URI normalized = URI.create(new URI(result.toString()).toASCIIString());
+            // Still null for names that are not valid host names, such as those with underscores.
+            return Optional.of(normalized).filter(candidate -> candidate.getHost() != null);
         } catch (URISyntaxException e) {
             return Optional.empty();
         }
