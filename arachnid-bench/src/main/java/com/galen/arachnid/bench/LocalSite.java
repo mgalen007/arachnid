@@ -21,6 +21,11 @@ public final class LocalSite implements AutoCloseable {
                     + "</body></html>")
             .getBytes(StandardCharsets.US_ASCII);
 
+    static {
+        // Otherwise the server waits 40 ms before some responses. It reads this once, when it is first used.
+        System.setProperty("sun.net.httpserver.nodelay", "true");
+    }
+
     private final int pages;
     private final HttpServer server;
     private final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();

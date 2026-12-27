@@ -32,8 +32,6 @@ public final class Benchmark {
 
         Process site = new ProcessBuilder(
                         Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                        // Without this, the server waits 40 ms before some responses.
-                        "-Dsun.net.httpserver.nodelay=true",
                         "-cp",
                         System.getProperty("java.class.path"),
                         LocalSite.class.getName(),

@@ -16,10 +16,10 @@ line per page (URL, status, title, links).
 | 3 | Crawl loop with per-host scheduling, redirects and retries (`429`, `Retry-After`) (done) |
 | 4 | robots.txt, sitemaps, per-host delay, body size and content-type limits (done) |
 | 5 | Benchmark (pages per second, peak memory), profile and tune (done) |
-| 6 | `crawl`, `resume`, `status` and `export` commands, runnable jar, README, `v0.1.0` tag |
+| 6 | `crawl`, `resume`, `status` and `export` commands, runnable jar, README (done), `v0.1.0` tag |
 
 **Release test:** kill a crawl of a 10,000-page local site halfway, resume it,
-and get every page exactly once in the export.
+and get every page exactly once in the export. `ReleaseTest` checks this on every build.
 
 ### Resume design (Phase 1)
 
@@ -90,4 +90,4 @@ Done: Apache 2.0 license, Maven wrapper, a GitHub Actions workflow that runs
 `./mvnw verify` (tests, format check, compiler warnings as errors), and a
 protected `main` that needs a pull request and a passing `build` check.
 
-Still to do: README and contributing guide.
+The README and `CONTRIBUTING.md` are written. Left for v0.1: tag the release.
