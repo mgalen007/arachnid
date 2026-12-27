@@ -1,20 +1,27 @@
 package com.galen.arachnid.crawl;
 
+import com.galen.arachnid.fetch.ContentType;
 import com.galen.arachnid.fetch.FetchFailure;
 import com.galen.arachnid.fetch.FetchSuccess;
 import com.galen.arachnid.fetch.Fetcher;
 import com.galen.arachnid.frontier.Claim;
 import com.galen.arachnid.frontier.CrawlScope;
 import com.galen.arachnid.frontier.Frontier;
+import com.galen.arachnid.frontier.FrontierConfig;
+import com.galen.arachnid.frontier.FrontierStats;
 import com.galen.arachnid.frontier.Link;
 import com.galen.arachnid.frontier.PageRecord;
+import com.galen.arachnid.frontier.UrlNormalizer;
 import com.galen.arachnid.parse.HtmlParser;
 import com.galen.arachnid.parse.ParsedPage;
 import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -31,14 +38,16 @@ import java.util.concurrent.locks.ReentrantLock;
  * <p>A crawl covers a single site, so there is one schedule: when the server asks to slow down, everything waits.
  */
 public final class Crawler {
-    private static final Set<Integer> REDIRECTS = Set.of(301, 302, 303, 307, 308);
+    private static final int MAX_SITEMAPS = 200;
+    static final Set<Integer> REDIRECTS = Set.of(301, 302, 303, 307, 308);
     private static final Set<Integer> OVERLOADED = Set.of(429, 503);
-    private static final Set<Integer> TEMPORARY = Set.of(429, 500, 502, 503, 504);
+    static final Set<Integer> TEMPORARY = Set.of(429, 500, 502, 503, 504);
 
     private final Frontier frontier;
     private final Fetcher fetcher;
     private final CrawlOptions options;
     private final CrawlScope scope;
+    private final RobotsFiles robots;
 
     /** Guards the fields below. */
     private final ReentrantLock lock = new ReentrantLock();
@@ -55,6 +64,7 @@ public final class Crawler {
         this.fetcher = fetcher;
         this.options = options;
         this.scope = CrawlScope.of(frontier.config().seed());
+        this.robots = new RobotsFiles(fetcher, options);
     }
 
     /**
@@ -64,7 +74,13 @@ public final class Crawler {
     public void run() throws InterruptedException {
         try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor()) {
             try {
-                dispatch(workers);
+                RobotsFiles.Entry robotsFile = robots.get(frontier.config().seed());
+                RobotsRules rules = robotsFile.rules();
+                Duration delay = max(options.delay(), min(rules.crawlDelay(), options.maxRetryDelay()));
+                if (robotsFile.problem() == null) {
+                    readSitemaps(rules, delay);
+                }
+                dispatch(workers, delay);
             } catch (InterruptedException | RuntimeException e) {
                 workers.shutdownNow();
                 throw e;
@@ -91,7 +107,7 @@ public final class Crawler {
         }
     }
 
-    private void dispatch(ExecutorService workers) throws InterruptedException {
+    private void dispatch(ExecutorService workers, Duration delay) throws InterruptedException {
         while (true) {
             int free;
             long finishedBefore;
@@ -107,7 +123,8 @@ public final class Crawler {
                 if (stopped) {
                     return;
                 }
-                free = options.concurrency() - active;
+                // With a delay, only one page may start now.
+                free = delay.isZero() ? options.concurrency() - active : 1;
                 finishedBefore = finished;
             } finally {
                 lock.unlock();
@@ -124,6 +141,7 @@ public final class Crawler {
             lock.lock();
             try {
                 active += claims.size();
+                nextStart = max(nextStart, Instant.now().plus(delay));
             } finally {
                 lock.unlock();
             }
@@ -167,6 +185,9 @@ public final class Crawler {
         Throwable failure = null;
         try {
             crawl(claim);
+        } catch (InterruptedException e) {
+            // The page stays in progress, so that resuming fetches it again.
+            Thread.currentThread().interrupt();
         } catch (Throwable e) {
             // Bad pages are handled in crawl(), so this is something like a full disk. The crawl cannot go on.
             failure = e;
@@ -187,8 +208,17 @@ public final class Crawler {
         }
     }
 
-    private void crawl(Claim claim) {
+    private void crawl(Claim claim) throws InterruptedException {
         URI url = claim.link().url();
+        RobotsFiles.Entry robotsFile = robots.get(url);
+        if (robotsFile.problem() != null) {
+            frontier.fail(url, robotsFile.problem());
+            return;
+        }
+        if (!robotsFile.rules().allows(url)) {
+            frontier.fail(url, "Blocked by robots.txt");
+            return;
+        }
         switch (fetcher.fetch(url)) {
             case FetchFailure failure -> {
                 switch (failure.kind()) {
@@ -213,34 +243,29 @@ public final class Crawler {
         }
     }
 
-    private void save(Link link, FetchSuccess response) {
+    private void save(Link link, FetchSuccess response) throws InterruptedException {
         int status = response.statusCode();
         if (REDIRECTS.contains(status) && response.location() != null) {
             // The target is a page of its own, at the same depth, so it is fetched and saved once however it is
             // reached.
             URI target = response.location();
-            List<Link> next = scope.allows(target) ? List.of(new Link(target, link.depth())) : List.of();
+            List<Link> next = crawlable(List.of(target), link.depth());
             frontier.complete(link.url(), PageRecord.unparsed(status, response.contentType(), target), next);
             return;
         }
-        if (status < 200 || status > 299 || !isHtml(response.contentType())) {
+        if (status < 200 || status > 299 || !ContentType.isHtml(response.contentType())) {
             frontier.complete(link.url(), PageRecord.unparsed(status, response.contentType(), null), List.of());
             return;
         }
 
         ParsedPage page;
         try {
-            page = HtmlParser.parse(link.url(), response.body());
+            page = HtmlParser.parse(link.url(), response.body(), ContentType.charset(response.contentType()));
         } catch (RuntimeException e) {
             frontier.fail(link.url(), "Cannot parse the page: " + e);
             return;
         }
-        List<Link> discovered = page.noFollow()
-                ? List.of()
-                : page.links().stream()
-                        .filter(scope::allows)
-                        .map(url -> new Link(url, link.depth() + 1))
-                        .toList();
+        List<Link> discovered = page.noFollow() ? List.of() : crawlable(page.links(), link.depth() + 1);
         PageRecord record = new PageRecord(
                 status,
                 response.contentType(),
@@ -249,17 +274,70 @@ public final class Crawler {
                 page.description(),
                 page.canonical(),
                 page.noIndex(),
+                response.truncated(),
                 page.links());
         frontier.complete(link.url(), record, discovered);
     }
 
-    /** A page without a content type is treated as HTML, as browsers mostly do. */
-    private static boolean isHtml(String contentType) {
-        if (contentType == null) {
-            return true;
+    /** Drops the links that lead off the site or that robots.txt blocks, so they do not use up the page limit. */
+    private List<Link> crawlable(List<URI> urls, int depth) throws InterruptedException {
+        List<Link> links = new ArrayList<>();
+        // Saves loading robots.txt files for links that are too deep to be queued.
+        if (depth > frontier.config().maxDepth()) {
+            return links;
         }
-        String type = contentType.split(";", 2)[0].strip().toLowerCase(Locale.ROOT);
-        return type.equals("text/html") || type.equals("application/xhtml+xml");
+        for (URI url : urls) {
+            Optional<URI> normalized = UrlNormalizer.normalize(url).filter(scope::allows);
+            if (normalized.isPresent() && robots.get(normalized.get()).rules().allows(normalized.get())) {
+                links.add(new Link(normalized.get(), depth));
+            }
+        }
+        return links;
+    }
+
+    /** Queues the pages listed in the sitemaps, as if the seed linked to them. Broken sitemaps are skipped. */
+    private void readSitemaps(RobotsRules rules, Duration delay) throws InterruptedException {
+        FrontierConfig limits = frontier.config();
+        if (!options.sitemaps() || limits.maxDepth() == 0 || frontier.sitemapsRead()) {
+            return;
+        }
+        Deque<URI> waiting = new ArrayDeque<>(
+                rules.sitemaps().isEmpty() ? List.of(limits.seed().resolve("/sitemap.xml")) : rules.sitemaps());
+        Set<URI> seen = new HashSet<>();
+        while (!waiting.isEmpty() && seen.size() < MAX_SITEMAPS && !isStopped()) {
+            URI url = waiting.poll();
+            if (!scope.allows(url) || !seen.add(url)) {
+                continue;
+            }
+            Thread.sleep(delay);
+            if (fetcher.fetchFile(url, Sitemap.MAX_BYTES) instanceof FetchSuccess file) {
+                if (REDIRECTS.contains(file.statusCode()) && file.location() != null) {
+                    waiting.addFirst(file.location());
+                }
+                Sitemap sitemap = Sitemap.parse(file.body());
+                waiting.addAll(sitemap.sitemaps());
+                frontier.offer(crawlable(sitemap.pages(), 1));
+            }
+            if (Thread.interrupted()) {
+                throw new InterruptedException();
+            }
+            FrontierStats stats = frontier.stats();
+            if (stats.total() >= limits.maxPages()) {
+                break;
+            }
+        }
+        if (!isStopped()) {
+            frontier.markSitemapsRead();
+        }
+    }
+
+    private boolean isStopped() {
+        lock.lock();
+        try {
+            return stopped;
+        } finally {
+            lock.unlock();
+        }
     }
 
     private void retry(Claim claim, String reason, Duration delay) {
@@ -284,15 +362,17 @@ public final class Crawler {
         Instant until = Instant.now().plus(delay);
         lock.lock();
         try {
-            if (until.isAfter(nextStart)) {
-                nextStart = until;
-            }
+            nextStart = max(nextStart, until);
         } finally {
             lock.unlock();
         }
     }
 
-    private static Duration min(Duration a, Duration b) {
+    private static <T extends Comparable<? super T>> T min(T a, T b) {
         return a.compareTo(b) <= 0 ? a : b;
+    }
+
+    private static <T extends Comparable<? super T>> T max(T a, T b) {
+        return a.compareTo(b) >= 0 ? a : b;
     }
 }

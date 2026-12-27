@@ -26,7 +26,7 @@ import java.util.stream.Collectors;
  * synchronized methods serialize access to it.
  */
 public final class SqliteFrontier implements Frontier {
-    private static final int SCHEMA_VERSION = 2;
+    private static final int SCHEMA_VERSION = 3;
 
     private final FileChannel lockFile;
     private final Connection connection;
@@ -120,7 +120,8 @@ public final class SqliteFrontier implements Frontier {
                         seed TEXT NOT NULL,
                         max_depth INTEGER NOT NULL,
                         max_pages INTEGER NOT NULL,
-                        admitted INTEGER NOT NULL
+                        admitted INTEGER NOT NULL,
+                        sitemaps_read INTEGER NOT NULL DEFAULT 0
                     )""");
             statement.execute("""
                     CREATE TABLE frontier (
@@ -143,12 +144,14 @@ public final class SqliteFrontier implements Frontier {
                         description TEXT,
                         canonical TEXT,
                         no_index INTEGER NOT NULL,
+                        truncated INTEGER NOT NULL,
                         links TEXT NOT NULL
                     )""");
             statement.execute("CREATE INDEX frontier_queue ON frontier (state, depth, id)");
             statement.execute("PRAGMA user_version = " + SCHEMA_VERSION);
         }
-        try (PreparedStatement insert = connection.prepareStatement("INSERT INTO crawl VALUES (?, ?, ?, 0)")) {
+        try (PreparedStatement insert = connection.prepareStatement(
+                "INSERT INTO crawl (seed, max_depth, max_pages, admitted) VALUES (?, ?, ?, 0)")) {
             insert.setString(1, newConfig.seed().toString());
             insert.setInt(2, newConfig.maxDepth());
             insert.setInt(3, newConfig.maxPages());
@@ -259,7 +262,7 @@ public final class SqliteFrontier implements Frontier {
                 return false;
             }
             try (PreparedStatement insert = connection.prepareStatement(
-                    "INSERT INTO page SELECT id, ?, ?, ?, ?, ?, ?, ?, ? FROM frontier WHERE url = ?")) {
+                    "INSERT INTO page SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM frontier WHERE url = ?")) {
                 insert.setInt(1, page.status());
                 insert.setString(2, page.contentType());
                 insert.setString(3, text(page.redirect()));
@@ -267,9 +270,10 @@ public final class SqliteFrontier implements Frontier {
                 insert.setString(5, page.description());
                 insert.setString(6, text(page.canonical()));
                 insert.setBoolean(7, page.noIndex());
+                insert.setBoolean(8, page.truncated());
                 // A URI cannot contain a line break.
-                insert.setString(8, page.links().stream().map(URI::toString).collect(Collectors.joining("\n")));
-                insert.setString(9, key(url));
+                insert.setString(9, page.links().stream().map(URI::toString).collect(Collectors.joining("\n")));
+                insert.setString(10, key(url));
                 insert.executeUpdate();
             }
             admit(discovered);
@@ -315,6 +319,26 @@ public final class SqliteFrontier implements Frontier {
                 row.next();
                 long due = row.getLong(1);
                 return row.wasNull() ? Optional.<Instant>empty() : Optional.of(Instant.ofEpochMilli(due));
+            }
+        });
+    }
+
+    @Override
+    public synchronized boolean sitemapsRead() {
+        return inTransaction(() -> {
+            try (Statement statement = connection.createStatement();
+                    ResultSet row = statement.executeQuery("SELECT sitemaps_read FROM crawl")) {
+                row.next();
+                return row.getBoolean(1);
+            }
+        });
+    }
+
+    @Override
+    public synchronized void markSitemapsRead() {
+        inTransaction(() -> {
+            try (Statement statement = connection.createStatement()) {
+                return statement.executeUpdate("UPDATE crawl SET sitemaps_read = 1");
             }
         });
     }

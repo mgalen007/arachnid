@@ -20,19 +20,51 @@ import java.util.concurrent.TimeoutException;
 
 /** Fetches single pages. Immutable, so one instance can be shared between threads. */
 public final class Fetcher {
+    /** Small unwanted bodies are read to the end, because cutting them off would close the connection. */
+    private static final int MAX_UNWANTED_BYTES = 64 * 1024;
+
     private final HttpClient client;
     private final Duration timeout;
     private final String userAgent;
+    private final int maxBodyBytes;
 
-    /** @param timeout the longest one fetch may take, including reading the body */
-    public Fetcher(HttpClient client, Duration timeout, String userAgent) {
+    /**
+     * @param timeout the longest one fetch may take, including reading the body
+     * @param maxBodyBytes where to cut off long pages
+     */
+    public Fetcher(HttpClient client, Duration timeout, String userAgent, int maxBodyBytes) {
         this.client = client;
         this.timeout = timeout;
         this.userAgent = userAgent;
+        this.maxBodyBytes = maxBodyBytes;
     }
 
-    /** Never throws for a bad URL or a failed request; those come back as a {@link FetchFailure}. */
+    /**
+     * Fetches a page. The body is only kept for successful HTML responses.
+     *
+     * <p>Never throws for a bad URL or a failed request; those come back as a {@link FetchFailure}.
+     */
     public FetchResult fetch(URI url) {
+        return fetch(url, response -> {
+            String contentType = response.headers().firstValue("Content-Type").orElse(null);
+            boolean wanted = isSuccess(response.statusCode()) && ContentType.isHtml(contentType);
+            return new BodyReader(wanted ? maxBodyBytes : MAX_UNWANTED_BYTES, wanted);
+        });
+    }
+
+    /** Like {@link #fetch(URI)}, but keeps a successful body of any type, up to its own size limit. */
+    public FetchResult fetchFile(URI url, int maxBytes) {
+        return fetch(url, response -> {
+            boolean wanted = isSuccess(response.statusCode());
+            return new BodyReader(wanted ? maxBytes : MAX_UNWANTED_BYTES, wanted);
+        });
+    }
+
+    private static boolean isSuccess(int status) {
+        return status >= 200 && status <= 299;
+    }
+
+    private FetchResult fetch(URI url, HttpResponse.BodyHandler<BodyReader.Body> reader) {
         String scheme = url.getScheme();
         if (scheme == null) {
             return new FetchFailure(url, Kind.INVALID_URL, "URL has no scheme");
@@ -52,10 +84,9 @@ public final class Fetcher {
         }
 
         // HttpRequest.timeout() stops counting once the headers arrive, so the deadline is applied here.
-        CompletableFuture<HttpResponse<String>> pending =
-                client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        CompletableFuture<HttpResponse<BodyReader.Body>> pending = client.sendAsync(request, reader);
         try {
-            HttpResponse<String> response = pending.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+            HttpResponse<BodyReader.Body> response = pending.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
 
             URI location = response.headers()
                     .firstValue("Location")
@@ -68,7 +99,14 @@ public final class Fetcher {
                     .map(value -> retryAfter(value, Instant.now()))
                     .orElse(null);
 
-            return new FetchSuccess(url, response.statusCode(), contentType, retryAfter, response.body(), location);
+            return new FetchSuccess(
+                    url,
+                    response.statusCode(),
+                    contentType,
+                    retryAfter,
+                    response.body().bytes(),
+                    response.body().truncated(),
+                    location);
 
         } catch (InterruptedException e) {
             pending.cancel(true);

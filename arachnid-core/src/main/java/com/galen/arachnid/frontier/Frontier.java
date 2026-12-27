@@ -36,6 +36,11 @@ public interface Frontier extends AutoCloseable {
     /** When the next pending link may be claimed, which can be in the past. Empty if nothing is pending. */
     Optional<Instant> nextDue();
 
+    /** Whether {@link #markSitemapsRead()} was called, in this run or an earlier one. */
+    boolean sitemapsRead();
+
+    void markSitemapsRead();
+
     FrontierStats stats();
 
     FrontierConfig config();

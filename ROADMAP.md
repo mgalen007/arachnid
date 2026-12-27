@@ -14,7 +14,7 @@ line per page (URL, status, title, links).
 | 1 | SQLite frontier with URL normalization, depth and page limits, and resume (done) |
 | 2 | Link, title and metadata extraction (jsoup), same-host filtering (done) |
 | 3 | Crawl loop with per-host scheduling, redirects and retries (`429`, `Retry-After`) (done) |
-| 4 | robots.txt, sitemaps, per-host delay, body size and content-type limits |
+| 4 | robots.txt, sitemaps, per-host delay, body size and content-type limits (done) |
 | 5 | Benchmark (pages per second, peak memory), profile and tune |
 | 6 | `crawl`, `resume`, `status` and `export` commands, runnable jar, README, `v0.1.0` tag |
 
@@ -41,10 +41,17 @@ and get every page exactly once in the export.
 - A redirect is saved as a page of its own, and its target is queued at the same
   depth. Redirects count towards the page limit.
 
+### Politeness design (Phase 4)
+
+- robots.txt follows RFC 9309: a missing file allows everything, and a server
+  error blocks everything. `Crawl-delay` is obeyed too.
+- Blocked links are not queued, so they do not use up the page limit.
+- Sitemap pages count as one link away from the seed. Only sitemaps on the
+  crawled site are read.
+- Long pages are cut off at the size limit and marked as truncated.
+
 ### Notes for later phases
 
-- Phase 4: fetched bodies ignore a charset declared only in `<meta charset>`. Read
-  bytes and let jsoup detect the charset when size limits are added.
 - Crawling subdomains is not supported. Adding the option needs a new column in
   the `crawl` table and a schema version bump.
 

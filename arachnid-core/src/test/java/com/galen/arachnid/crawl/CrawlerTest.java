@@ -1,6 +1,7 @@
 package com.galen.arachnid.crawl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -18,7 +19,11 @@ import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -33,7 +38,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 @Timeout(30)
 class CrawlerTest {
-    private static final CrawlOptions FAST = new CrawlOptions(4, 3, Duration.ofMillis(1), Duration.ofMillis(300));
+    private static final CrawlOptions FAST = options(Duration.ZERO);
 
     @TempDir
     Path directory;
@@ -42,6 +47,7 @@ class CrawlerTest {
     private final Map<String, Integer> hits = new ConcurrentHashMap<>();
     private final ExecutorService serverThreads = Executors.newVirtualThreadPerTaskExecutor();
     private final HttpClient client = HttpClient.newHttpClient();
+    private final List<Long> starts = Collections.synchronizedList(new ArrayList<>());
     private HttpServer server;
     private URI base;
 
@@ -56,6 +62,7 @@ class CrawlerTest {
         server.createContext("/", exchange -> {
             String path = exchange.getRequestURI().getPath();
             int hit = hits.merge(path, 1, Integer::sum);
+            starts.add(System.nanoTime());
             pages.getOrDefault(path, (e, n) -> respond(e, 404, "")).handle(exchange, hit);
         });
         server.start();
@@ -76,7 +83,7 @@ class CrawlerTest {
         html("/b", "<a href=/missing>m</a>");
 
         assertEquals(new FrontierStats(0, 0, 4, 0), crawl(10, FAST));
-        assertEquals(Map.of("/", 1, "/a", 1, "/b", 1, "/missing", 1), hits);
+        assertEquals(Map.of("/robots.txt", 1, "/sitemap.xml", 1, "/", 1, "/a", 1, "/b", 1, "/missing", 1), hits);
     }
 
     @Test
@@ -201,6 +208,82 @@ class CrawlerTest {
     }
 
     @Test
+    void obeysRobotsTxtAndSavesThePageLimitForAllowedPages() throws Exception {
+        html("/robots.txt", "User-agent: *\nDisallow: /private");
+        html("/", "<a href=/private/1>1</a> <a href=/private/2>2</a> <a href=/open>o</a> <a href=/moved>m</a>");
+        html("/open", "");
+        redirect("/moved", "/%70rivate/3");
+
+        assertEquals(new FrontierStats(0, 0, 3, 0), crawl(10, FAST));
+        assertEquals(Set.of("/robots.txt", "/sitemap.xml", "/", "/open", "/moved"), hits.keySet());
+    }
+
+    @Test
+    void failsTheSeedIfRobotsTxtBlocksIt() throws Exception {
+        html("/robots.txt", "User-agent: arachnid\nDisallow: /");
+
+        assertEquals(new FrontierStats(0, 0, 0, 1), crawl(10, FAST));
+        assertNull(hits.get("/"));
+    }
+
+    @Test
+    void crawlsNothingWhileRobotsTxtIsBroken() throws Exception {
+        pages.put("/robots.txt", (exchange, hit) -> respond(exchange, 503, ""));
+
+        assertEquals(new FrontierStats(0, 0, 0, 1), crawl(10, FAST));
+        assertEquals(Map.of("/robots.txt", 3), hits);
+    }
+
+    @Test
+    void followsRobotsTxtRedirects() throws Exception {
+        redirect("/robots.txt", "/robots-real.txt");
+        html("/robots-real.txt", "User-agent: *\nDisallow: /");
+
+        assertEquals(new FrontierStats(0, 0, 0, 1), crawl(10, FAST));
+    }
+
+    @Test
+    void queuesPagesFromNestedSitemapsOnce() throws Exception {
+        html("/robots.txt", "User-agent: *\nDisallow: /secret\nSitemap: " + base + "index.xml");
+        html("/index.xml", "<sitemapindex><sitemap><loc>" + base + "pages.xml</loc></sitemap></sitemapindex>");
+        html("/pages.xml", "<urlset>" + entry("orphan") + entry("secret") + "</urlset>");
+        html("/", "");
+        html("/orphan", "");
+
+        assertEquals(new FrontierStats(0, 0, 2, 0), crawl(10, FAST));
+        assertEquals(1, hits.get("/orphan"));
+
+        try (Frontier frontier = SqliteFrontier.open(directory.resolve("crawl.db"))) {
+            crawler(frontier, FAST).run();
+        }
+        assertEquals(1, hits.get("/pages.xml"));
+    }
+
+    @Test
+    void spacesOutRequests() throws Exception {
+        html("/", "<a href=/a>a</a> <a href=/b>b</a> <a href=/c>c</a>");
+        Duration delay = Duration.ofMillis(60);
+
+        crawl(10, options(delay));
+
+        // The first two are robots.txt and the sitemap. The server may see a request a little late, so compare the
+        // whole span instead of each gap.
+        long millis = TimeUnit.NANOSECONDS.toMillis(starts.getLast() - starts.get(2));
+        assertTrue(millis >= 3 * delay.toMillis() - 30, "4 pages were requested within " + millis + " ms");
+    }
+
+    @Test
+    void obeysCrawlDelay() throws Exception {
+        html("/robots.txt", "User-agent: *\nCrawl-delay: 0.1");
+        html("/", "<a href=/a>a</a> <a href=/b>b</a> <a href=/c>c</a>");
+
+        crawl(10, FAST);
+
+        long millis = TimeUnit.NANOSECONDS.toMillis(starts.getLast() - starts.get(2));
+        assertTrue(millis >= 270, "4 pages were requested within " + millis + " ms");
+    }
+
+    @Test
     void reportsWhenResultsCannotBeSaved() {
         pages.put("/", (exchange, hit) -> respond(exchange, 200, ""));
         try (Frontier frontier = SqliteFrontier.create(directory.resolve("crawl.db"), new FrontierConfig(base, 1, 1))) {
@@ -208,6 +291,14 @@ class CrawlerTest {
 
             assertThrows(IllegalStateException.class, crawler::run);
         }
+    }
+
+    private static CrawlOptions options(Duration delay) {
+        return new CrawlOptions(4, delay, true, 3, Duration.ofMillis(1), Duration.ofMillis(300));
+    }
+
+    private String entry(String path) {
+        return "<url><loc>" + base + path + "</loc></url>";
     }
 
     private FrontierStats crawl(int maxDepth, CrawlOptions options) throws InterruptedException {
@@ -219,7 +310,7 @@ class CrawlerTest {
     }
 
     private Crawler crawler(Frontier frontier, CrawlOptions options) {
-        return new Crawler(frontier, new Fetcher(client, Duration.ofSeconds(5), "ArachnidTest"), options);
+        return new Crawler(frontier, new Fetcher(client, Duration.ofSeconds(5), "ArachnidTest", 100_000), options);
     }
 
     private void html(String path, String body) {

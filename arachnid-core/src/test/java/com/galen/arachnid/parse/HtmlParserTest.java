@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -95,8 +96,16 @@ class HtmlParserTest {
         assertFalse(page.noFollow());
     }
 
+    @Test
+    void detectsTheCharsetOnlyIfTheServerDoesNotNameOne() {
+        byte[] html = "<meta charset=iso-8859-1><title>caf\u00e9</title>".getBytes(StandardCharsets.ISO_8859_1);
+
+        assertEquals("caf\u00e9", HtmlParser.parse(PAGE, html, null).title());
+        assertEquals("caf\ufffd", HtmlParser.parse(PAGE, html, "UTF-8").title());
+    }
+
     private static ParsedPage parse(String html) {
-        return HtmlParser.parse(PAGE, html);
+        return HtmlParser.parse(PAGE, html.getBytes(StandardCharsets.UTF_8), "UTF-8");
     }
 
     private static URI url(String path) {
