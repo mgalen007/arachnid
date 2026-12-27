@@ -14,17 +14,19 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * A {@link Frontier} stored in one SQLite file, so a crawl can be resumed. One connection is shared, and the
  * synchronized methods serialize access to it.
  */
 public final class SqliteFrontier implements Frontier {
-    private static final int SCHEMA_VERSION = 1;
+    private static final int SCHEMA_VERSION = 2;
 
     private final FileChannel lockFile;
     private final Connection connection;
@@ -127,7 +129,21 @@ public final class SqliteFrontier implements Frontier {
                         host TEXT NOT NULL,
                         depth INTEGER NOT NULL,
                         state TEXT NOT NULL DEFAULT 'pending',
-                        attempts INTEGER NOT NULL DEFAULT 0
+                        attempts INTEGER NOT NULL DEFAULT 0,
+                        due INTEGER NOT NULL DEFAULT 0,
+                        error TEXT
+                    )""");
+            statement.execute("""
+                    CREATE TABLE page (
+                        id INTEGER PRIMARY KEY REFERENCES frontier (id),
+                        status INTEGER NOT NULL,
+                        content_type TEXT,
+                        redirect TEXT,
+                        title TEXT,
+                        description TEXT,
+                        canonical TEXT,
+                        no_index INTEGER NOT NULL,
+                        links TEXT NOT NULL
                     )""");
             statement.execute("CREATE INDEX frontier_queue ON frontier (state, depth, id)");
             statement.execute("PRAGMA user_version = " + SCHEMA_VERSION);
@@ -154,45 +170,49 @@ public final class SqliteFrontier implements Frontier {
                 row.next();
                 config = new FrontierConfig(URI.create(row.getString(1)), row.getInt(2), row.getInt(3));
             }
-            statement.executeUpdate("UPDATE frontier SET state = 'pending' WHERE state = 'in_progress'");
+            // The interrupted fetch does not count as an attempt.
+            statement.executeUpdate(
+                    "UPDATE frontier SET state = 'pending', attempts = attempts - 1" + " WHERE state = 'in_progress'");
         }
         connection.commit();
     }
 
     @Override
     public synchronized int offer(Collection<Link> links) {
-        return inTransaction(() -> {
-            int admitted = admitted();
-            int added = 0;
-            try (PreparedStatement insert = connection.prepareStatement(
-                            "INSERT OR IGNORE INTO frontier (url, host, depth) VALUES (?, ?, ?)");
-                    PreparedStatement shorten = connection.prepareStatement(
-                            "UPDATE frontier SET depth = ? WHERE url = ? AND depth > ? AND state = 'pending'")) {
-                for (Link link : links) {
-                    Optional<URI> url = UrlNormalizer.normalize(link.url());
-                    if (url.isEmpty() || link.depth() < 0 || link.depth() > config.maxDepth()) {
-                        continue;
-                    }
-                    String text = url.get().toString();
-                    if (admitted + added < config.maxPages()) {
-                        insert.setString(1, text);
-                        insert.setString(2, url.get().getHost());
-                        insert.setInt(3, link.depth());
-                        added += insert.executeUpdate();
-                    }
-                    // A shorter route to a waiting page lets more of its links fit within maxDepth.
-                    shorten.setInt(1, link.depth());
-                    shorten.setString(2, text);
-                    shorten.setInt(3, link.depth());
-                    shorten.executeUpdate();
+        return inTransaction(() -> admit(links));
+    }
+
+    private int admit(Collection<Link> links) throws SQLException {
+        int admitted = admitted();
+        int added = 0;
+        try (PreparedStatement insert = connection.prepareStatement(
+                        "INSERT OR IGNORE INTO frontier (url, host, depth) VALUES (?, ?, ?)");
+                PreparedStatement shorten = connection.prepareStatement(
+                        "UPDATE frontier SET depth = ? WHERE url = ? AND depth > ? AND state = 'pending'")) {
+            for (Link link : links) {
+                Optional<URI> url = UrlNormalizer.normalize(link.url());
+                if (url.isEmpty() || link.depth() < 0 || link.depth() > config.maxDepth()) {
+                    continue;
                 }
+                String text = url.get().toString();
+                if (admitted + added < config.maxPages()) {
+                    insert.setString(1, text);
+                    insert.setString(2, url.get().getHost());
+                    insert.setInt(3, link.depth());
+                    added += insert.executeUpdate();
+                }
+                // A shorter route to a waiting page lets more of its links fit within maxDepth.
+                shorten.setInt(1, link.depth());
+                shorten.setString(2, text);
+                shorten.setInt(3, link.depth());
+                shorten.executeUpdate();
             }
-            try (PreparedStatement update = connection.prepareStatement("UPDATE crawl SET admitted = ?")) {
-                update.setInt(1, admitted + added);
-                update.executeUpdate();
-            }
-            return added;
-        });
+        }
+        try (PreparedStatement update = connection.prepareStatement("UPDATE crawl SET admitted = ?")) {
+            update.setInt(1, admitted + added);
+            update.executeUpdate();
+        }
+        return added;
     }
 
     private int admitted() throws SQLException {
@@ -204,50 +224,97 @@ public final class SqliteFrontier implements Frontier {
     }
 
     @Override
-    public synchronized List<Link> claim(int max) {
+    public synchronized List<Claim> claim(int max) {
         if (max < 0) {
             throw new IllegalArgumentException("max must be 0 or more");
         }
         return inTransaction(() -> {
-            List<Link> links = new ArrayList<>();
-            try (PreparedStatement select = connection.prepareStatement(
-                    "SELECT url, depth FROM frontier WHERE state = 'pending' ORDER BY depth, id LIMIT ?")) {
-                select.setInt(1, max);
+            List<Claim> claims = new ArrayList<>();
+            try (PreparedStatement select = connection.prepareStatement("SELECT url, depth, attempts FROM frontier"
+                    + " WHERE state = 'pending' AND due <= ? ORDER BY depth, id LIMIT ?")) {
+                select.setLong(1, System.currentTimeMillis());
+                select.setInt(2, max);
                 try (ResultSet rows = select.executeQuery()) {
                     while (rows.next()) {
-                        links.add(new Link(URI.create(rows.getString(1)), rows.getInt(2)));
+                        Link link = new Link(URI.create(rows.getString(1)), rows.getInt(2));
+                        claims.add(new Claim(link, rows.getInt(3) + 1));
                     }
                 }
             }
             try (PreparedStatement update = connection.prepareStatement(
                     "UPDATE frontier SET state = 'in_progress', attempts = attempts + 1 WHERE url = ?")) {
-                for (Link link : links) {
-                    update.setString(1, link.url().toString());
+                for (Claim claim : claims) {
+                    update.setString(1, claim.link().url().toString());
                     update.executeUpdate();
                 }
             }
-            return List.copyOf(links);
+            return List.copyOf(claims);
         });
     }
 
     @Override
-    public synchronized void complete(URI url) {
-        finish(url, "done");
+    public synchronized void complete(URI url, PageRecord page, Collection<Link> discovered) {
+        inTransaction(() -> {
+            if (!release(url, "done", 0, null)) {
+                return false;
+            }
+            try (PreparedStatement insert = connection.prepareStatement(
+                    "INSERT INTO page SELECT id, ?, ?, ?, ?, ?, ?, ?, ? FROM frontier WHERE url = ?")) {
+                insert.setInt(1, page.status());
+                insert.setString(2, page.contentType());
+                insert.setString(3, text(page.redirect()));
+                insert.setString(4, page.title());
+                insert.setString(5, page.description());
+                insert.setString(6, text(page.canonical()));
+                insert.setBoolean(7, page.noIndex());
+                // A URI cannot contain a line break.
+                insert.setString(8, page.links().stream().map(URI::toString).collect(Collectors.joining("\n")));
+                insert.setString(9, key(url));
+                insert.executeUpdate();
+            }
+            admit(discovered);
+            return true;
+        });
     }
 
     @Override
-    public synchronized void fail(URI url) {
-        finish(url, "failed");
+    public synchronized void fail(URI url, String reason) {
+        inTransaction(() -> release(url, "failed", 0, reason));
     }
 
-    private void finish(URI url, String state) {
-        String text = UrlNormalizer.normalize(url).orElse(url).toString();
-        inTransaction(() -> {
-            try (PreparedStatement update = connection.prepareStatement(
-                    "UPDATE frontier SET state = ? WHERE url = ? AND state = 'in_progress'")) {
-                update.setString(1, state);
-                update.setString(2, text);
-                return update.executeUpdate();
+    @Override
+    public synchronized void retry(URI url, Instant due) {
+        inTransaction(() -> release(url, "pending", due.toEpochMilli(), null));
+    }
+
+    /** Moves a URL out of "in progress". Returns false if it was not in progress. */
+    private boolean release(URI url, String state, long due, String error) throws SQLException {
+        try (PreparedStatement update = connection.prepareStatement(
+                "UPDATE frontier SET state = ?, due = ?, error = ? WHERE url = ? AND state = 'in_progress'")) {
+            update.setString(1, state);
+            update.setLong(2, due);
+            update.setString(3, error);
+            update.setString(4, key(url));
+            return update.executeUpdate() > 0;
+        }
+    }
+
+    private static String key(URI url) {
+        return UrlNormalizer.normalize(url).orElse(url).toString();
+    }
+
+    private static String text(URI url) {
+        return url == null ? null : url.toString();
+    }
+
+    @Override
+    public synchronized Optional<Instant> nextDue() {
+        return inTransaction(() -> {
+            try (Statement statement = connection.createStatement();
+                    ResultSet row = statement.executeQuery("SELECT min(due) FROM frontier WHERE state = 'pending'")) {
+                row.next();
+                long due = row.getLong(1);
+                return row.wasNull() ? Optional.<Instant>empty() : Optional.of(Instant.ofEpochMilli(due));
             }
         });
     }

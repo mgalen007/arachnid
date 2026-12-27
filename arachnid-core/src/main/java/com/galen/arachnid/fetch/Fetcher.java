@@ -9,6 +9,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -58,7 +62,13 @@ public final class Fetcher {
                     .map(value -> resolve(url, value))
                     .orElse(null);
 
-            return new FetchSuccess(url, response.statusCode(), response.body(), location);
+            String contentType = response.headers().firstValue("Content-Type").orElse(null);
+            Duration retryAfter = response.headers()
+                    .firstValue("Retry-After")
+                    .map(value -> retryAfter(value, Instant.now()))
+                    .orElse(null);
+
+            return new FetchSuccess(url, response.statusCode(), contentType, retryAfter, response.body(), location);
 
         } catch (InterruptedException e) {
             pending.cancel(true);
@@ -80,6 +90,23 @@ public final class Fetcher {
             case Error e -> throw e;
             default -> new FetchFailure(url, Kind.IO, "Request failed: " + cause);
         };
+    }
+
+    /** Reads a Retry-After value, which is a number of seconds or a date. Returns null if it is neither. */
+    static Duration retryAfter(String value, Instant now) {
+        String text = value.strip();
+        try {
+            if (text.matches("[0-9]+")) {
+                return Duration.ofSeconds(Integer.parseInt(text));
+            }
+            Instant date = ZonedDateTime.parse(text, DateTimeFormatter.RFC_1123_DATE_TIME)
+                    .toInstant();
+            return date.isAfter(now) ? Duration.between(now, date) : Duration.ZERO;
+        } catch (NumberFormatException e) {
+            return Duration.ofSeconds(Integer.MAX_VALUE);
+        } catch (DateTimeParseException e) {
+            return null;
+        }
     }
 
     private static URI resolve(URI base, String location) {
