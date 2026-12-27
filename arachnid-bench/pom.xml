@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.galen</groupId>
+        <artifactId>arachnid</artifactId>
+        <version>1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>arachnid-bench</artifactId>
+
+    <properties>
+        <exec.skip>false</exec.skip>
+        <pages>10000</pages>
+        <concurrency>32</concurrency>
+        <runs>4</runs>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.galen</groupId>
+            <artifactId>arachnid-core</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <configuration>
+                    <executable>${java.home}/bin/java</executable>
+                    <arguments>
+                        <argument>--enable-native-access=ALL-UNNAMED</argument>
+                        <argument>-Xmx512m</argument>
+                        <argument>-Dpages=${pages}</argument>
+                        <argument>-Dconcurrency=${concurrency}</argument>
+                        <argument>-Druns=${runs}</argument>
+                        <argument>-classpath</argument>
+                        <classpath/>
+                        <argument>com.galen.arachnid.bench.Benchmark</argument>
+                    </arguments>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

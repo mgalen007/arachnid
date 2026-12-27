@@ -15,7 +15,7 @@ line per page (URL, status, title, links).
 | 2 | Link, title and metadata extraction (jsoup), same-host filtering (done) |
 | 3 | Crawl loop with per-host scheduling, redirects and retries (`429`, `Retry-After`) (done) |
 | 4 | robots.txt, sitemaps, per-host delay, body size and content-type limits (done) |
-| 5 | Benchmark (pages per second, peak memory), profile and tune |
+| 5 | Benchmark (pages per second, peak memory), profile and tune (done) |
 | 6 | `crawl`, `resume`, `status` and `export` commands, runnable jar, README, `v0.1.0` tag |
 
 **Release test:** kill a crawl of a 10,000-page local site halfway, resume it,
@@ -26,8 +26,8 @@ and get every page exactly once in the export.
 - The queue and visited set live on disk, in SQLite, behind a `Frontier` interface.
 - Each URL is `pending`, `in_progress`, `done` or `failed`. On restart,
   `in_progress` goes back to `pending`.
-- One connection is shared behind a lock, and links are written in batches. A
-  dedicated writer thread waits until the Phase 5 benchmark shows a need.
+- One connection is shared behind a lock, and links are written in batches. The
+  Phase 5 benchmark showed no need for a dedicated writer thread.
 - A lock file stops two processes from running the same crawl.
 - A crash may refetch a few pages. Results are keyed by URL, so the export has
   no duplicates.
@@ -49,6 +49,25 @@ and get every page exactly once in the export.
 - Sitemap pages count as one link away from the seed. Only sitemaps on the
   crawled site are read.
 - Long pages are cut off at the size limit and marked as truncated.
+
+### Benchmark (Phase 5)
+
+`arachnid-bench` crawls a generated site of 10,000 pages of about 17 KB, served by
+a second process on the same machine. Run it with
+`./mvnw -pl arachnid-bench -am package exec:exec -DskipTests`.
+
+On 4 cores, 32 pages at once, after warm-up:
+
+| Version | Pages per second |
+|---|---|
+| Before tuning | about 2,340 |
+| HTML read in one pass, URLs normalized less often | about 2,760 |
+| Compiled SQL statements reused | about 3,100 |
+
+A first run in a new process reaches about 1,400, because Java is still
+warming up. Peak memory is about 300 MB with `-Xmx512m`, and no higher for 60,000
+pages. Most of the time left goes into parsing HTML. On real sites the network and
+the delay between requests are the limit, not the crawler.
 
 ### Notes for later phases
 

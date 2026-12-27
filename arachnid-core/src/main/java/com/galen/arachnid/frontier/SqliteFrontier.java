@@ -17,7 +17,9 @@ import java.sql.Statement;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -30,6 +32,7 @@ public final class SqliteFrontier implements Frontier {
 
     private final FileChannel lockFile;
     private final Connection connection;
+    private final Map<String, PreparedStatement> statements = new HashMap<>();
     private FrontierConfig config;
 
     private SqliteFrontier(FileChannel lockFile, Connection connection) {
@@ -185,36 +188,46 @@ public final class SqliteFrontier implements Frontier {
         return inTransaction(() -> admit(links));
     }
 
+    /** Compiles each statement once. The caller must not close it. */
+    private PreparedStatement prepared(String sql) throws SQLException {
+        PreparedStatement statement = statements.get(sql);
+        if (statement == null) {
+            statement = connection.prepareStatement(sql);
+            statements.put(sql, statement);
+        }
+        return statement;
+    }
+
     private int admit(Collection<Link> links) throws SQLException {
         int admitted = admitted();
         int added = 0;
-        try (PreparedStatement insert = connection.prepareStatement(
-                        "INSERT OR IGNORE INTO frontier (url, host, depth) VALUES (?, ?, ?)");
-                PreparedStatement shorten = connection.prepareStatement(
-                        "UPDATE frontier SET depth = ? WHERE url = ? AND depth > ? AND state = 'pending'")) {
-            for (Link link : links) {
-                Optional<URI> url = UrlNormalizer.normalize(link.url());
-                if (url.isEmpty() || link.depth() < 0 || link.depth() > config.maxDepth()) {
+        PreparedStatement insert = prepared("INSERT OR IGNORE INTO frontier (url, host, depth) VALUES (?, ?, ?)");
+        PreparedStatement shorten =
+                prepared("UPDATE frontier SET depth = ? WHERE url = ? AND depth > ? AND state = 'pending'");
+        for (Link link : links) {
+            Optional<URI> url = UrlNormalizer.normalize(link.url());
+            if (url.isEmpty() || link.depth() < 0 || link.depth() > config.maxDepth()) {
+                continue;
+            }
+            String text = url.get().toString();
+            if (admitted + added < config.maxPages()) {
+                insert.setString(1, text);
+                insert.setString(2, url.get().getHost());
+                insert.setInt(3, link.depth());
+                if (insert.executeUpdate() > 0) {
+                    added++;
                     continue;
                 }
-                String text = url.get().toString();
-                if (admitted + added < config.maxPages()) {
-                    insert.setString(1, text);
-                    insert.setString(2, url.get().getHost());
-                    insert.setInt(3, link.depth());
-                    added += insert.executeUpdate();
-                }
-                // A shorter route to a waiting page lets more of its links fit within maxDepth.
-                shorten.setInt(1, link.depth());
-                shorten.setString(2, text);
-                shorten.setInt(3, link.depth());
-                shorten.executeUpdate();
             }
+            // A shorter route to a waiting page lets more of its links fit within maxDepth.
+            shorten.setInt(1, link.depth());
+            shorten.setString(2, text);
+            shorten.setInt(3, link.depth());
+            shorten.executeUpdate();
         }
-        try (PreparedStatement update = connection.prepareStatement("UPDATE crawl SET admitted = ?")) {
-            update.setInt(1, admitted + added);
-            update.executeUpdate();
-        }
+        PreparedStatement update = prepared("UPDATE crawl SET admitted = ?");
+        update.setInt(1, admitted + added);
+        update.executeUpdate();
         return added;
     }
 
@@ -233,23 +246,21 @@ public final class SqliteFrontier implements Frontier {
         }
         return inTransaction(() -> {
             List<Claim> claims = new ArrayList<>();
-            try (PreparedStatement select = connection.prepareStatement("SELECT url, depth, attempts FROM frontier"
-                    + " WHERE state = 'pending' AND due <= ? ORDER BY depth, id LIMIT ?")) {
-                select.setLong(1, System.currentTimeMillis());
-                select.setInt(2, max);
-                try (ResultSet rows = select.executeQuery()) {
-                    while (rows.next()) {
-                        Link link = new Link(URI.create(rows.getString(1)), rows.getInt(2));
-                        claims.add(new Claim(link, rows.getInt(3) + 1));
-                    }
+            PreparedStatement select = prepared("SELECT url, depth, attempts FROM frontier"
+                    + " WHERE state = 'pending' AND due <= ? ORDER BY depth, id LIMIT ?");
+            select.setLong(1, System.currentTimeMillis());
+            select.setInt(2, max);
+            try (ResultSet rows = select.executeQuery()) {
+                while (rows.next()) {
+                    Link link = new Link(URI.create(rows.getString(1)), rows.getInt(2));
+                    claims.add(new Claim(link, rows.getInt(3) + 1));
                 }
             }
-            try (PreparedStatement update = connection.prepareStatement(
-                    "UPDATE frontier SET state = 'in_progress', attempts = attempts + 1 WHERE url = ?")) {
-                for (Claim claim : claims) {
-                    update.setString(1, claim.link().url().toString());
-                    update.executeUpdate();
-                }
+            PreparedStatement update =
+                    prepared("UPDATE frontier SET state = 'in_progress', attempts = attempts + 1 WHERE url = ?");
+            for (Claim claim : claims) {
+                update.setString(1, claim.link().url().toString());
+                update.executeUpdate();
             }
             return List.copyOf(claims);
         });
@@ -261,21 +272,20 @@ public final class SqliteFrontier implements Frontier {
             if (!release(url, "done", 0, null)) {
                 return false;
             }
-            try (PreparedStatement insert = connection.prepareStatement(
-                    "INSERT INTO page SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM frontier WHERE url = ?")) {
-                insert.setInt(1, page.status());
-                insert.setString(2, page.contentType());
-                insert.setString(3, text(page.redirect()));
-                insert.setString(4, page.title());
-                insert.setString(5, page.description());
-                insert.setString(6, text(page.canonical()));
-                insert.setBoolean(7, page.noIndex());
-                insert.setBoolean(8, page.truncated());
-                // A URI cannot contain a line break.
-                insert.setString(9, page.links().stream().map(URI::toString).collect(Collectors.joining("\n")));
-                insert.setString(10, key(url));
-                insert.executeUpdate();
-            }
+            PreparedStatement insert =
+                    prepared("INSERT INTO page SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM frontier WHERE url = ?");
+            insert.setInt(1, page.status());
+            insert.setString(2, page.contentType());
+            insert.setString(3, text(page.redirect()));
+            insert.setString(4, page.title());
+            insert.setString(5, page.description());
+            insert.setString(6, text(page.canonical()));
+            insert.setBoolean(7, page.noIndex());
+            insert.setBoolean(8, page.truncated());
+            // A URI cannot contain a line break.
+            insert.setString(9, page.links().stream().map(URI::toString).collect(Collectors.joining("\n")));
+            insert.setString(10, key(url));
+            insert.executeUpdate();
             admit(discovered);
             return true;
         });
@@ -293,14 +303,13 @@ public final class SqliteFrontier implements Frontier {
 
     /** Moves a URL out of "in progress". Returns false if it was not in progress. */
     private boolean release(URI url, String state, long due, String error) throws SQLException {
-        try (PreparedStatement update = connection.prepareStatement(
-                "UPDATE frontier SET state = ?, due = ?, error = ? WHERE url = ? AND state = 'in_progress'")) {
-            update.setString(1, state);
-            update.setLong(2, due);
-            update.setString(3, error);
-            update.setString(4, key(url));
-            return update.executeUpdate() > 0;
-        }
+        PreparedStatement update =
+                prepared("UPDATE frontier SET state = ?, due = ?, error = ? WHERE url = ? AND state = 'in_progress'");
+        update.setString(1, state);
+        update.setLong(2, due);
+        update.setString(3, error);
+        update.setString(4, key(url));
+        return update.executeUpdate() > 0;
     }
 
     private static String key(URI url) {
@@ -367,6 +376,9 @@ public final class SqliteFrontier implements Frontier {
     @Override
     public synchronized void close() {
         try (lockFile) {
+            for (PreparedStatement statement : statements.values()) {
+                statement.close();
+            }
             connection.close();
         } catch (SQLException | IOException e) {
             throw new FrontierException("Cannot close the frontier", e);

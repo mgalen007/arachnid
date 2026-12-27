@@ -20,10 +20,12 @@ public final class CrawlScope {
     }
 
     public boolean allows(URI url) {
-        return UrlNormalizer.normalize(url)
-                .map(CrawlScope::site)
-                .filter(site::equals)
-                .isPresent();
+        return UrlNormalizer.normalize(url).filter(this::allowsNormalized).isPresent();
+    }
+
+    /** A faster {@link #allows(URI)} for a URL that is already normalized. */
+    public boolean allowsNormalized(URI url) {
+        return site(url).equals(site);
     }
 
     /** The host and any non-default port of a normalized URL. */
