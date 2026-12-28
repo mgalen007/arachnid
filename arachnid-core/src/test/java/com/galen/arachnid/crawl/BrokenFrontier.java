@@ -46,6 +46,16 @@ record BrokenFrontier(Frontier frontier) implements Frontier {
     }
 
     @Override
+    public boolean sitemapsRead() {
+        return frontier.sitemapsRead();
+    }
+
+    @Override
+    public void markSitemapsRead() {
+        frontier.markSitemapsRead();
+    }
+
+    @Override
     public FrontierStats stats() {
         return frontier.stats();
     }

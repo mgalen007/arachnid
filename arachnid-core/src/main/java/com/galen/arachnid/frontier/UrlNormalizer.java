@@ -73,7 +73,7 @@ public final class UrlNormalizer {
     }
 
     /** Decodes escapes that never needed encoding and upper-cases the rest. */
-    private static String normalizeEscapes(String text) {
+    public static String normalizeEscapes(String text) {
         return ESCAPE.matcher(text).replaceAll(match -> {
             char c = (char) Integer.parseInt(match.group(1), 16);
             boolean unreserved = c < 128 && (Character.isLetterOrDigit(c) || "-._~".indexOf(c) >= 0);

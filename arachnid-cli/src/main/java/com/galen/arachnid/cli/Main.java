@@ -27,7 +27,11 @@ public class Main {
                 Frontier frontier = Files.exists(file)
                         ? SqliteFrontier.open(file)
                         : SqliteFrontier.create(file, new FrontierConfig(URI.create(args[0]), 3, 100))) {
-            new Crawler(frontier, new Fetcher(client, Duration.ofSeconds(10), userAgent()), CrawlOptions.DEFAULT).run();
+            new Crawler(
+                            frontier,
+                            new Fetcher(client, Duration.ofSeconds(10), userAgent(), 5 * 1024 * 1024),
+                            CrawlOptions.DEFAULT)
+                    .run();
             System.out.println(frontier.stats());
         }
     }

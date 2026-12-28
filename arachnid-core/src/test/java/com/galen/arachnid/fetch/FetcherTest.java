@@ -1,8 +1,10 @@
 package com.galen.arachnid.fetch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.galen.arachnid.fetch.FetchFailure.Kind;
 import com.sun.net.httpserver.HttpHandler;
@@ -28,7 +30,7 @@ class FetcherTest {
     private final CountDownLatch release = new CountDownLatch(1);
     private final ExecutorService serverThreads = Executors.newVirtualThreadPerTaskExecutor();
     private final HttpClient client = HttpClient.newHttpClient();
-    private final Fetcher fetcher = new Fetcher(client, Duration.ofSeconds(1), "ArachnidTest");
+    private final Fetcher fetcher = new Fetcher(client, Duration.ofSeconds(1), "ArachnidTest", 100_000);
 
     private HttpServer server;
     private URI base;
@@ -56,7 +58,7 @@ class FetcherTest {
         FetchSuccess result = success("/ok");
 
         assertEquals(200, result.statusCode());
-        assertEquals("hello", result.body());
+        assertEquals("hello", new String(result.body(), StandardCharsets.UTF_8));
         assertNull(result.location());
     }
 
@@ -82,6 +84,48 @@ class FetcherTest {
 
         assertEquals(302, result.statusCode());
         assertNull(result.location());
+    }
+
+    @Test
+    void cutsOffLongPages() {
+        serve("/long", respond(200, "x".repeat(5_000_000), null));
+
+        FetchSuccess result = success("/long");
+
+        assertEquals(100_000, result.body().length);
+        assertTrue(result.truncated());
+    }
+
+    @Test
+    void keepsAPageThatExactlyFits() {
+        serve("/fits", respond(200, "x".repeat(100_000), null));
+
+        FetchSuccess result = success("/fits");
+
+        assertEquals(100_000, result.body().length);
+        assertFalse(result.truncated());
+    }
+
+    @Test
+    void onlyKeepsOtherTypesWhenAskedTo() {
+        serve("/image", exchange -> {
+            exchange.getResponseHeaders().add("Content-Type", "image/png");
+            respond(200, "x".repeat(5_000_000), null).handle(exchange);
+        });
+
+        assertEquals(0, success("/image").body().length);
+        FetchSuccess file = assertInstanceOf(FetchSuccess.class, fetcher.fetchFile(base.resolve("/image"), 10));
+        assertEquals(10, file.body().length);
+    }
+
+    @Test
+    void readsContentTypes() {
+        assertTrue(ContentType.isHtml(null));
+        assertTrue(ContentType.isHtml("Text/HTML; charset=utf-8"));
+        assertFalse(ContentType.isHtml("application/pdf"));
+        assertEquals("utf-8", ContentType.charset("text/html; Charset=\"utf-8\""));
+        assertNull(ContentType.charset("text/html; charset=nonsense"));
+        assertNull(ContentType.charset("text/html"));
     }
 
     @Test

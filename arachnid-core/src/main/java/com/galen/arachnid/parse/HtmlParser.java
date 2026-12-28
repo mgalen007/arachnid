@@ -1,6 +1,9 @@
 package com.galen.arachnid.parse;
 
 import com.galen.arachnid.frontier.UrlNormalizer;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
@@ -24,9 +27,15 @@ public final class HtmlParser {
     /**
      * @param pageUrl the URL the HTML was served from, which relative links are resolved against. After a redirect,
      *     this is the redirect target.
+     * @param charset the charset the server declared, or null to detect it from the HTML
      */
-    public static ParsedPage parse(URI pageUrl, String html) {
-        Document document = Jsoup.parse(html, pageUrl.toString());
+    public static ParsedPage parse(URI pageUrl, byte[] html, String charset) {
+        Document document;
+        try {
+            document = Jsoup.parse(new ByteArrayInputStream(html), charset, pageUrl.toString());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
 
         Set<URI> links = new LinkedHashSet<>();
         for (Element anchor : document.select("a[href], area[href]")) {
