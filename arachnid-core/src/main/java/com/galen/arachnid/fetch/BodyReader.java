@@ -49,8 +49,9 @@ final class BodyReader implements BodySubscriber<BodyReader.Body> {
                 bytes.writeBytes(chunk);
             }
             if (buffer.hasRemaining()) {
-                subscription.cancel();
+                // The result comes first, because cancelling an HTTP/2 stream makes an unfinished request fail.
                 result.complete(new Body(bytes.toByteArray(), true));
+                subscription.cancel();
                 return;
             }
         }
