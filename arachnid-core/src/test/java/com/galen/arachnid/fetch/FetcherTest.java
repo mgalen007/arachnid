@@ -14,6 +14,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -81,6 +82,32 @@ class FetcherTest {
 
         assertEquals(302, result.statusCode());
         assertNull(result.location());
+    }
+
+    @Test
+    void reportsContentTypeAndRetryAfter() {
+        serve("/busy", exchange -> {
+            exchange.getResponseHeaders().add("Content-Type", "text/html; charset=utf-8");
+            exchange.getResponseHeaders().add("Retry-After", "7");
+            respond(429, "", null).handle(exchange);
+        });
+
+        FetchSuccess result = success("/busy");
+
+        assertEquals("text/html; charset=utf-8", result.contentType());
+        assertEquals(Duration.ofSeconds(7), result.retryAfter());
+    }
+
+    @Test
+    void readsBothFormsOfRetryAfter() {
+        Instant now = Instant.parse("2026-01-01T00:00:00Z");
+
+        assertEquals(Duration.ofSeconds(120), Fetcher.retryAfter(" 120 ", now));
+        assertEquals(Duration.ofSeconds(30), Fetcher.retryAfter("Thu, 01 Jan 2026 00:00:30 GMT", now));
+        assertEquals(Duration.ZERO, Fetcher.retryAfter("Wed, 31 Dec 2025 00:00:00 GMT", now));
+        assertEquals(Duration.ofSeconds(Integer.MAX_VALUE), Fetcher.retryAfter("99999999999999", now));
+        assertNull(Fetcher.retryAfter("soon", now));
+        assertNull(Fetcher.retryAfter("-5", now));
     }
 
     @Test

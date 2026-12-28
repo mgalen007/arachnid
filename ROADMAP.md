@@ -13,7 +13,7 @@ line per page (URL, status, title, links).
 | 0 | Fix the fetcher, add tests, split into `core` and `cli` modules |
 | 1 | SQLite frontier with URL normalization, depth and page limits, and resume (done) |
 | 2 | Link, title and metadata extraction (jsoup), same-host filtering (done) |
-| 3 | Crawl loop with per-host scheduling, redirects and retries (`429`, `Retry-After`) |
+| 3 | Crawl loop with per-host scheduling, redirects and retries (`429`, `Retry-After`) (done) |
 | 4 | robots.txt, sitemaps, per-host delay, body size and content-type limits |
 | 5 | Benchmark (pages per second, peak memory), profile and tune |
 | 6 | `crawl`, `resume`, `status` and `export` commands, runnable jar, README, `v0.1.0` tag |
@@ -32,10 +32,17 @@ and get every page exactly once in the export.
 - A crash may refetch a few pages. Results are keyed by URL, so the export has
   no duplicates.
 
+### Crawl loop design (Phase 3)
+
+- One thread hands out pages, and each page runs on its own virtual thread.
+- A page, its result and the links found on it are saved in one transaction.
+- A crawl covers one site, so there is one schedule. A `429` or `503` pauses the
+  whole crawl, not only the page that got it.
+- A redirect is saved as a page of its own, and its target is queued at the same
+  depth. Redirects count towards the page limit.
+
 ### Notes for later phases
 
-- Phase 3: `FetchSuccess` needs the content type, so only HTML is parsed. After a
-  redirect, parse against the redirect target.
 - Phase 4: fetched bodies ignore a charset declared only in `<meta charset>`. Read
   bytes and let jsoup detect the charset when size limits are added.
 - Crawling subdomains is not supported. Adding the option needs a new column in
@@ -53,10 +60,8 @@ Not planned for now: JavaScript rendering and distributed crawling.
 
 ## Repository readiness
 
-Done: Apache 2.0 license, Maven wrapper, and a GitHub Actions workflow that runs
-`./mvnw verify` (tests, format check, compiler warnings as errors).
+Done: Apache 2.0 license, Maven wrapper, a GitHub Actions workflow that runs
+`./mvnw verify` (tests, format check, compiler warnings as errors), and a
+protected `main` that needs a pull request and a passing `build` check.
 
-Still to do:
-
-- Protect `main`: require a pull request and a passing `build` check.
-- README and contributing guide.
+Still to do: README and contributing guide.
