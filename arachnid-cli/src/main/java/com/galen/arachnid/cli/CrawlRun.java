@@ -3,26 +3,25 @@ package com.galen.arachnid.cli;
 import com.galen.arachnid.crawl.Crawler;
 import com.galen.arachnid.frontier.CrawlReader;
 import com.galen.arachnid.frontier.Frontier;
-import com.galen.arachnid.frontier.FrontierStats;
 import java.io.PrintWriter;
 import java.net.http.HttpClient;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import picocli.CommandLine;
 
 /** Runs a crawl, reports its progress and stops it cleanly on Ctrl-C. */
 final class CrawlRun {
-    private static final Duration PROGRESS_INTERVAL = Duration.ofSeconds(5);
-
     private final Path file;
     private final RunOptions options;
     private final PrintWriter err;
+    private final Style style;
 
-    CrawlRun(Path file, RunOptions options, PrintWriter err) {
+    CrawlRun(Path file, RunOptions options, CommandLine commandLine) {
         this.file = file;
         this.options = options;
-        this.err = err;
+        this.err = commandLine.getErr();
+        this.style = Style.of(commandLine);
     }
 
     /** Closes the frontier when done. Returns the exit code. */
@@ -36,13 +35,11 @@ final class CrawlRun {
                             .build()) {
                 Crawler crawler = new Crawler(frontier, options.fetcher(client), options.crawlOptions());
                 Runtime.getRuntime().addShutdownHook(new Thread(() -> stop(crawler, saved)));
-                err.println("Crawling " + frontier.config().seed() + " into " + file + ". Press Ctrl-C to stop.");
-                Thread progress = Thread.ofVirtual().start(() -> reportProgress(frontier));
-                try {
+                err.println(style.bold("Crawling ")
+                        + style.cyan(frontier.config().seed().toString())
+                        + style.dim("  into " + file + ", Ctrl-C to stop"));
+                try (Progress _ = new Progress(frontier, style, err)) {
                     crawler.run();
-                } finally {
-                    progress.interrupt();
-                    progress.join();
                 }
             }
             report();
@@ -63,28 +60,15 @@ final class CrawlRun {
         }
     }
 
-    private void reportProgress(Frontier frontier) {
-        try {
-            while (true) {
-                Thread.sleep(PROGRESS_INTERVAL);
-                FrontierStats stats = frontier.stats();
-                err.printf(
-                        "%d done, %d failed, %d waiting%n",
-                        stats.done(), stats.failed(), stats.pending() + stats.inProgress());
-                err.flush();
-            }
-        } catch (InterruptedException e) {
-            // The crawl is over.
-        }
-    }
-
     private void report() {
         try (CrawlReader reader = CrawlReader.open(file)) {
-            StatusCommand.print(reader, err);
+            err.println();
+            StatusCommand.print(reader, err, style);
+            err.println();
             if (reader.stats().isFinished()) {
-                err.println("Get the results with: arachnid export " + file);
+                err.println(style.dim("Get the results:  ") + "arachnid export " + file + " -o pages.jsonl");
             } else {
-                err.println("Continue with: arachnid resume " + file);
+                err.println(style.dim("Continue:  ") + "arachnid resume " + file);
             }
         }
         err.flush();

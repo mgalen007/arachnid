@@ -15,7 +15,12 @@ import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
 import picocli.CommandLine.Spec;
 
-@Command(name = "crawl", description = "Start a new crawl.", mixinStandardHelpOptions = true, showDefaultValues = true)
+@Command(
+        name = "crawl",
+        description = "Start a new crawl.",
+        mixinStandardHelpOptions = true,
+        sortOptions = false,
+        showDefaultValues = true)
 final class CrawlCommand implements Callable<Integer> {
     @Parameters(paramLabel = "URL", description = "Where to start. Only this site is crawled.")
     private String url;
@@ -23,7 +28,7 @@ final class CrawlCommand implements Callable<Integer> {
     @Option(
             names = {"-f", "--file"},
             paramLabel = "FILE",
-            description = "Where to keep the crawl. Default: the host name plus .db")
+            description = "Where to keep the crawl. Default: HOST.db")
     private Path file;
 
     @Option(
@@ -52,7 +57,7 @@ final class CrawlCommand implements Callable<Integer> {
         }
         options.validate();
         FrontierConfig config = new FrontierConfig(seed, maxDepth, maxPages);
-        return new CrawlRun(target, options, spec.commandLine().getErr()).run(SqliteFrontier.create(target, config));
+        return new CrawlRun(target, options, spec.commandLine()).run(SqliteFrontier.create(target, config));
     }
 
     /** People often leave out the "https://". */
