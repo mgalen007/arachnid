@@ -165,17 +165,25 @@ public final class SqliteFrontier implements Frontier {
         offer(List.of(new Link(newConfig.seed(), 0)));
     }
 
+    static void checkVersion(Statement statement) throws SQLException {
+        try (ResultSet version = statement.executeQuery("PRAGMA user_version")) {
+            if (!version.next() || version.getInt(1) != SCHEMA_VERSION) {
+                throw new FrontierException("Not a crawl file, or made by a different version");
+            }
+        }
+    }
+
+    static FrontierConfig readConfig(Statement statement) throws SQLException {
+        try (ResultSet row = statement.executeQuery("SELECT seed, max_depth, max_pages FROM crawl")) {
+            row.next();
+            return new FrontierConfig(URI.create(row.getString(1)), row.getInt(2), row.getInt(3));
+        }
+    }
+
     private synchronized void resume() throws SQLException {
         try (Statement statement = connection.createStatement()) {
-            try (ResultSet version = statement.executeQuery("PRAGMA user_version")) {
-                if (!version.next() || version.getInt(1) != SCHEMA_VERSION) {
-                    throw new FrontierException("Not a crawl file, or made by a different version");
-                }
-            }
-            try (ResultSet row = statement.executeQuery("SELECT seed, max_depth, max_pages FROM crawl")) {
-                row.next();
-                config = new FrontierConfig(URI.create(row.getString(1)), row.getInt(2), row.getInt(3));
-            }
+            checkVersion(statement);
+            config = readConfig(statement);
             // The interrupted fetch does not count as an attempt.
             statement.executeUpdate(
                     "UPDATE frontier SET state = 'pending', attempts = attempts - 1" + " WHERE state = 'in_progress'");
@@ -352,20 +360,39 @@ public final class SqliteFrontier implements Frontier {
         });
     }
 
+    /**
+     * Puts every failed page back in the queue, with a fresh number of attempts.
+     *
+     * @return how many there were
+     */
+    public synchronized int requeueFailed() {
+        return inTransaction(() -> {
+            try (Statement statement = connection.createStatement()) {
+                return statement.executeUpdate("UPDATE frontier SET state = 'pending', attempts = 0, error = NULL"
+                        + " WHERE state = 'failed'");
+            }
+        });
+    }
+
     @Override
     public synchronized FrontierStats stats() {
         return inTransaction(() -> {
-            try (Statement statement = connection.createStatement();
-                    ResultSet row = statement.executeQuery("""
-                            SELECT count(*) FILTER (WHERE state = 'pending'),
-                                   count(*) FILTER (WHERE state = 'in_progress'),
-                                   count(*) FILTER (WHERE state = 'done'),
-                                   count(*) FILTER (WHERE state = 'failed')
-                            FROM frontier""")) {
-                row.next();
-                return new FrontierStats(row.getInt(1), row.getInt(2), row.getInt(3), row.getInt(4));
+            try (Statement statement = connection.createStatement()) {
+                return readStats(statement);
             }
         });
+    }
+
+    static FrontierStats readStats(Statement statement) throws SQLException {
+        try (ResultSet row = statement.executeQuery("""
+                SELECT count(*) FILTER (WHERE state = 'pending'),
+                       count(*) FILTER (WHERE state = 'in_progress'),
+                       count(*) FILTER (WHERE state = 'done'),
+                       count(*) FILTER (WHERE state = 'failed')
+                FROM frontier""")) {
+            row.next();
+            return new FrontierStats(row.getInt(1), row.getInt(2), row.getInt(3), row.getInt(4));
+        }
     }
 
     @Override
