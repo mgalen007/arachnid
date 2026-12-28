@@ -32,8 +32,8 @@ class MainTest {
             assertEquals(0, run("crawl", site.home().toString(), "--file", crawl(), "--delay", "0"));
         }
         assertEquals(0, run("status", crawl()));
-        assertTrue(out.toString().startsWith("Finished: http://127.0.0.1"), out.toString());
-        assertTrue(out.toString().contains("done     30"), out.toString());
+        assertTrue(out.toString().contains("Finished  http://127.0.0.1"), out.toString());
+        assertTrue(out.toString().matches("(?s).*Done +30\\R.*"), out.toString());
 
         Path output = directory.resolve("pages.jsonl");
         assertEquals(0, run("export", crawl(), "-o", output.toString()));
@@ -50,14 +50,14 @@ class MainTest {
         }
         String url = "http://127.0.0.1:" + port;
         assertEquals(0, run("crawl", url, "--file", crawl(), "--attempts", "1", "--delay", "0"));
-        assertTrue(err.toString().contains("failed   1"), err.toString());
+        assertTrue(err.toString().matches("(?s).*Failed +1\\R.*"), err.toString());
 
         try (LocalSite site = new LocalSite(1, port)) {
             assertEquals(port, site.home().getPort());
             assertEquals(0, run("resume", crawl(), "--retry-failed", "--delay", "0"));
         }
         run("status", crawl());
-        assertTrue(out.toString().contains("done     1"), out.toString());
+        assertTrue(out.toString().matches("(?s).*Done +1\\R.*"), out.toString());
     }
 
     @Test
@@ -70,6 +70,19 @@ class MainTest {
 
         assertFalse(Files.exists(Path.of(crawl())), "A failed command left a crawl behind");
         assertFalse(err.toString().contains("\tat "), "Printed a stack trace");
+    }
+
+    @Test
+    void usesNoColorsOutsideATerminal() throws IOException {
+        try (LocalSite site = new LocalSite(3, 0)) {
+            run("crawl", site.home().toString(), "--file", crawl(), "--delay", "0");
+        }
+        run("status", crawl());
+        run();
+        run("crwl");
+
+        assertFalse((out.toString() + err).contains("\u001b"), "Printed color codes");
+        assertTrue(out.toString().contains("Commands"), out.toString());
     }
 
     @Test

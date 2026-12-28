@@ -12,8 +12,9 @@ import picocli.CommandLine.Spec;
 
 @Command(
         name = "resume",
-        description = "Continue a crawl that was stopped, with the limits it was started with.",
+        description = "Continue a crawl that was stopped.",
         mixinStandardHelpOptions = true,
+        sortOptions = false,
         showDefaultValues = true)
 final class ResumeCommand implements Callable<Integer> {
     @Parameters(paramLabel = "FILE", description = "The crawl to continue.")
@@ -35,6 +36,6 @@ final class ResumeCommand implements Callable<Integer> {
         if (retryFailed) {
             frontier.requeueFailed();
         }
-        return new CrawlRun(file, options, spec.commandLine().getErr()).run(frontier);
+        return new CrawlRun(file, options, spec.commandLine()).run(frontier);
     }
 }

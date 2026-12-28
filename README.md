@@ -4,6 +4,8 @@ A command-line crawler that visits every page of a website and lists them as JSO
 one page per line. You can stop a crawl at any time and continue it later, even
 after a crash.
 
+![A crawl running in a terminal, with a progress bar, the page count, the speed and the time](.github/images/crawl.png)
+
 ## Get started
 
 You need JDK 25 or newer.
@@ -13,13 +15,17 @@ You need JDK 25 or newer.
 ```
 
 ```bash
-java -jar arachnid-cli/target/arachnid.jar crawl https://example.com
+alias arachnid="java -jar $PWD/arachnid-cli/target/arachnid.jar"
+```
+
+```bash
+arachnid crawl https://example.com
 ```
 
 This saves the crawl in `example.com.db`. Then write out the results:
 
 ```bash
-java -jar arachnid-cli/target/arachnid.jar export example.com.db -o pages.jsonl
+arachnid export example.com.db -o pages.jsonl
 ```
 
 ## Commands
@@ -30,6 +36,14 @@ java -jar arachnid-cli/target/arachnid.jar export example.com.db -o pages.jsonl
 | `resume FILE` | Continues a crawl that was stopped. `--retry-failed` tries failed pages again |
 | `status FILE` | Shows how far a crawl is, even while it runs |
 | `export FILE` | Writes the pages crawled so far, to a file with `-o` or to standard output |
+
+![The help, listing the four commands](.github/images/help.png)
+
+`status` sums up a crawl:
+
+![The status of a finished crawl: 300 pages done, none failed](.github/images/status.png)
+
+Colors are left out when the output goes to a file, or if `NO_COLOR` is set.
 
 Add `--help` to any command to see all its options. These matter most:
 
