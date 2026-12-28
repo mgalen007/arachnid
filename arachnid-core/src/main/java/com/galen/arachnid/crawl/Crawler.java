@@ -249,7 +249,7 @@ public final class Crawler {
             // The target is a page of its own, at the same depth, so it is fetched and saved once however it is
             // reached.
             URI target = response.location();
-            List<Link> next = crawlable(List.of(target), link.depth());
+            List<Link> next = crawlable(normalize(List.of(target)), link.depth());
             frontier.complete(link.url(), PageRecord.unparsed(status, response.contentType(), target), next);
             return;
         }
@@ -279,7 +279,11 @@ public final class Crawler {
         frontier.complete(link.url(), record, discovered);
     }
 
-    /** Drops the links that lead off the site or that robots.txt blocks, so they do not use up the page limit. */
+    /**
+     * Drops the links that lead off the site or that robots.txt blocks, so they do not use up the page limit.
+     *
+     * @param urls normalized URLs
+     */
     private List<Link> crawlable(List<URI> urls, int depth) throws InterruptedException {
         List<Link> links = new ArrayList<>();
         // Saves loading robots.txt files for links that are too deep to be queued.
@@ -287,12 +291,18 @@ public final class Crawler {
             return links;
         }
         for (URI url : urls) {
-            Optional<URI> normalized = UrlNormalizer.normalize(url).filter(scope::allows);
-            if (normalized.isPresent() && robots.get(normalized.get()).rules().allows(normalized.get())) {
-                links.add(new Link(normalized.get(), depth));
+            if (scope.allowsNormalized(url) && robots.get(url).rules().allows(url)) {
+                links.add(new Link(url, depth));
             }
         }
         return links;
+    }
+
+    private static List<URI> normalize(List<URI> urls) {
+        return urls.stream()
+                .map(UrlNormalizer::normalize)
+                .flatMap(Optional::stream)
+                .toList();
     }
 
     /** Queues the pages listed in the sitemaps, as if the seed linked to them. Broken sitemaps are skipped. */
@@ -316,7 +326,7 @@ public final class Crawler {
                 }
                 Sitemap sitemap = Sitemap.parse(file.body());
                 waiting.addAll(sitemap.sitemaps());
-                frontier.offer(crawlable(sitemap.pages(), 1));
+                frontier.offer(crawlable(normalize(sitemap.pages()), 1));
             }
             if (Thread.interrupted()) {
                 throw new InterruptedException();

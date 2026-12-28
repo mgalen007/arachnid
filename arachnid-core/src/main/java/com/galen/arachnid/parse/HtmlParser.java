@@ -20,6 +20,7 @@ import org.jsoup.nodes.Element;
 /** Extracts metadata and links from HTML. */
 public final class HtmlParser {
     private static final Pattern BARE_PERCENT = Pattern.compile("%(?![0-9A-Fa-f]{2})");
+    private static final Pattern CANONICAL = Pattern.compile("(?i)\\bcanonical\\b");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
     private HtmlParser() {}
@@ -38,18 +39,37 @@ public final class HtmlParser {
         }
 
         Set<URI> links = new LinkedHashSet<>();
-        for (Element anchor : document.select("a[href], area[href]")) {
-            resolve(anchor).ifPresent(links::add);
-        }
-
-        Element canonical = document.selectFirst("link[rel~=(?i)\\bcanonical\\b][href]");
         Set<String> robots = new LinkedHashSet<>();
-        for (Element meta : document.select("meta[name=robots]")) {
-            for (String directive : meta.attr("content").split(",")) {
-                robots.add(directive.strip().toLowerCase(Locale.ROOT));
+        Element canonical = null;
+        Element description = null;
+        // One pass over the page is much faster than a CSS query for each kind of element.
+        for (Element element : document.getAllElements()) {
+            switch (element.normalName()) {
+                case "a", "area" -> {
+                    if (element.hasAttr("href")) {
+                        resolve(element).ifPresent(links::add);
+                    }
+                }
+                case "link" -> {
+                    if (canonical == null
+                            && element.hasAttr("href")
+                            && CANONICAL.matcher(element.attr("rel")).find()) {
+                        canonical = element;
+                    }
+                }
+                case "meta" -> {
+                    String name = element.attr("name").strip();
+                    if (name.equalsIgnoreCase("robots")) {
+                        for (String directive : element.attr("content").split(",")) {
+                            robots.add(directive.strip().toLowerCase(Locale.ROOT));
+                        }
+                    } else if (description == null && name.equalsIgnoreCase("description")) {
+                        description = element;
+                    }
+                }
+                default -> {}
             }
         }
-        Element description = document.selectFirst("meta[name=description]");
 
         return new ParsedPage(
                 pageUrl,
